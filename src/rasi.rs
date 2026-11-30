@@ -422,9 +422,34 @@ fn utf8_len(first: u8) -> usize {
     }
 }
 
+/// Normalise a selector to `widget [state]`.
+///
+/// rofi accepts several spellings for the same thing; all of these become
+/// `element selected.normal`:
+/// `element selected.normal`, `element.selected.normal`, `#element.selected.normal`
+/// and the old full-path form `#window.mainbox.listview.element.selected.normal`.
 pub fn normalize_selector(s: &str) -> String {
+    const STATES: &[&str] = &["normal", "selected", "alternate", "urgent", "active"];
     let s = s.trim().trim_start_matches('#');
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut tokens = s.split_whitespace();
+    let Some(first) = tokens.next() else { return String::new() };
+    let parts: Vec<&str> = first.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    // First dotted part (after the widget name) that is a state keyword.
+    let state_at = parts.iter().skip(1).position(|p| STATES.contains(p)).map(|i| i + 1).unwrap_or(parts.len());
+    // In a path like window.mainbox.listview.element the last widget is the target.
+    let widget = parts[state_at - 1];
+    let mut state: Vec<&str> = parts[state_at..].to_vec();
+    for t in tokens {
+        state.extend(t.split('.').filter(|p| !p.is_empty()));
+    }
+    if state.is_empty() {
+        widget.to_string()
+    } else {
+        format!("{widget} {}", state.join("."))
+    }
 }
 
 /// Split a raw value string into top level terms.
@@ -882,6 +907,21 @@ mod tests {
         let cfg = collect_configuration(&doc);
         assert_eq!(value_to_string(&cfg["modi"]), "drun,run");
         assert_eq!(value_to_string(&cfg["filebrowser.directory"]), "~");
+    }
+
+    #[test]
+    fn dotted_selectors() {
+        assert_eq!(normalize_selector("element selected.normal"), "element selected.normal");
+        assert_eq!(normalize_selector("element.selected.normal"), "element selected.normal");
+        assert_eq!(normalize_selector("#element.selected.normal"), "element selected.normal");
+        assert_eq!(normalize_selector("#window.mainbox.listview.element.selected.normal"), "element selected.normal");
+        assert_eq!(normalize_selector("element.alternate.active"), "element alternate.active");
+        assert_eq!(normalize_selector("button.selected"), "button selected");
+        assert_eq!(normalize_selector("element-text.selected"), "element-text selected");
+        assert_eq!(normalize_selector("  #mainbox.listview "), "listview");
+        assert_eq!(normalize_selector("textbox-prompt-colon"), "textbox-prompt-colon");
+        assert_eq!(normalize_selector("*"), "*");
+        assert_eq!(normalize_selector("element.selected normal"), "element selected.normal");
     }
 
     #[test]

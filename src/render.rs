@@ -134,23 +134,40 @@ struct BoxStyle {
     radius: f32,
     bg: Option<Rgba>,
     border_color: Option<Rgba>,
-    spacing: f32,
+    /// Spacing between children laid out left to right (% of output width).
+    spacing_h: f32,
+    /// Spacing between children laid out top to bottom (% of output height).
+    spacing_v: f32,
 }
 
 impl Renderer<'_> {
-    fn ctx(&self) -> DistCtx {
-        DistCtx { em: self.base_font.size_px() * self.scale, percent_base: self.output.0 * self.scale }
+    /// Distance context; percentages are relative to the output width for
+    /// horizontal distances and to the output height for vertical ones (like rofi).
+    fn ctx(&self, vertical: bool) -> DistCtx {
+        let base = if vertical { self.output.1 } else { self.output.0 };
+        DistCtx { em: self.base_font.size_px() * self.scale, percent_base: base * self.scale }
     }
 
-    fn px(&self, d: Dist) -> f32 {
+    fn px_dir(&self, d: Dist, vertical: bool) -> f32 {
         match d.unit {
-            crate::rasi::Unit::Px | crate::rasi::Unit::Mm => d.resolve(self.ctx()) * self.scale,
-            _ => d.resolve(self.ctx()),
+            crate::rasi::Unit::Px | crate::rasi::Unit::Mm => d.resolve(self.ctx(vertical)) * self.scale,
+            _ => d.resolve(self.ctx(vertical)),
         }
     }
 
+    /// Horizontal distance (widths, left/right, radii, icon sizes).
+    fn px(&self, d: Dist) -> f32 {
+        self.px_dir(d, false)
+    }
+
+    /// Vertical distance (heights, top/bottom).
+    fn px_v(&self, d: Dist) -> f32 {
+        self.px_dir(d, true)
+    }
+
     fn sides(&self, w: &str, st: Option<&str>, p: &str) -> Sides<f32> {
-        self.theme.sides(w, st, p).map(|d| self.px(d))
+        let s = self.theme.sides(w, st, p);
+        Sides { top: self.px_v(s.top), right: self.px(s.right), bottom: self.px_v(s.bottom), left: self.px(s.left) }
     }
 
     fn style(&self, w: &str, st: Option<&str>) -> BoxStyle {
@@ -162,7 +179,8 @@ impl Renderer<'_> {
             radius,
             bg: self.theme.color(w, st, "background-color"),
             border_color: self.theme.color(w, st, "border-color"),
-            spacing: self.theme.dist(w, st, "spacing").map(|d| self.px(d)).unwrap_or(0.0),
+            spacing_h: self.theme.dist(w, st, "spacing").map(|d| self.px(d)).unwrap_or(0.0),
+            spacing_v: self.theme.dist(w, st, "spacing").map(|d| self.px_v(d)).unwrap_or(0.0),
         }
     }
 
@@ -292,7 +310,7 @@ impl Renderer<'_> {
                 let kids: Vec<Node> = n.children.iter().filter(|c| self.visible(c)).cloned().collect();
                 let ws: Vec<f32> = kids.iter().map(|c| self.natural_w(c)).collect();
                 if *horizontal {
-                    ws.iter().sum::<f32>() + st.spacing * (ws.len().saturating_sub(1)) as f32
+                    ws.iter().sum::<f32>() + st.spacing_h * (ws.len().saturating_sub(1)) as f32
                 } else {
                     ws.iter().cloned().fold(0.0, f32::max)
                 }
@@ -336,7 +354,7 @@ impl Renderer<'_> {
         };
         let vertical = self.theme.string("element", None, "orientation").as_deref() == Some("vertical");
         let content =
-            if vertical { icon + if icon > 0.0 { st.spacing } else { 0.0 } + text_h } else { icon.max(text_h) };
+            if vertical { icon + if icon > 0.0 { st.spacing_v } else { 0.0 } + text_h } else { icon.max(text_h) };
         (content + st.padding.v() + st.border.v(), icon, text_h)
     }
 
@@ -355,7 +373,7 @@ impl Renderer<'_> {
         let inner_y = border_box.y + st.border.top + st.padding.top;
         let inner_w = (border_box.w - st.border.h() - st.padding.h()).max(0.0);
         let chrome_v = st.margin.v() + st.border.v() + st.padding.v();
-        let fixed_h = n.fixed_h.map(|d| self.px(d));
+        let fixed_h = n.fixed_h.map(|d| self.px_v(d));
 
         let content_h = match n.kind.clone() {
             Kind::Box { horizontal: false } => {
@@ -369,29 +387,47 @@ impl Renderer<'_> {
                     heights.push(self.layout(&mut c, inner_x, 0.0, inner_w, None));
                     n.children[i] = c;
                 }
-                let spacing_total = st.spacing * kids.len().saturating_sub(1) as f32;
+                let spacing_total = st.spacing_v * kids.len().saturating_sub(1) as f32;
                 let natural: f32 = heights.iter().sum::<f32>() + spacing_total;
                 let target = fixed_h.or(h_avail).map(|h| (h - chrome_v).max(0.0));
-                let mut extra = target.map(|t| (t - natural).max(0.0)).unwrap_or(0.0);
                 let expanders: Vec<usize> =
                     kids.iter().enumerate().filter(|(_, &i)| n.children[i].expand).map(|(k, _)| k).collect();
-                let share = if expanders.is_empty() { 0.0 } else { extra / expanders.len() as f32 };
-                if expanders.is_empty() {
-                    extra = 0.0;
+                let mut alloc = heights.clone();
+                if let Some(t) = target {
+                    if t > natural + 0.5 && !expanders.is_empty() {
+                        // More room than needed: give it to the expanding children.
+                        let share = (t - natural) / expanders.len() as f32;
+                        for &k in &expanders {
+                            alloc[k] += share;
+                        }
+                    } else if t + 0.5 < natural {
+                        // Not enough room (fullscreen / window clamped to the output):
+                        // shrink the expanding children, e.g. a listview shows fewer rows.
+                        let deficit = natural - t;
+                        let total: f32 = expanders.iter().map(|&k| alloc[k]).sum();
+                        if total > 0.0 {
+                            for &k in &expanders {
+                                alloc[k] = (alloc[k] - deficit * alloc[k] / total).max(0.0);
+                            }
+                        }
+                    }
                 }
                 let mut cy = inner_y;
                 for (k, &i) in kids.iter().enumerate() {
                     let mut c = n.children[i].clone();
-                    let hh = if expanders.contains(&k) { heights[k] + share } else { heights[k] };
-                    let real = self.layout(&mut c, inner_x, cy, inner_w, Some(hh));
+                    let real = self.layout(&mut c, inner_x, cy, inner_w, Some(alloc[k]));
                     n.children[i] = c;
-                    cy += real + st.spacing;
+                    cy += real + st.spacing_v;
                 }
-                natural + extra
+                if kids.is_empty() {
+                    0.0
+                } else {
+                    (cy - st.spacing_v - inner_y).max(0.0)
+                }
             }
             Kind::Box { horizontal: true } => {
                 let kids: Vec<usize> = (0..n.children.len()).filter(|&i| self.visible(&n.children[i])).collect();
-                let spacing_total = st.spacing * kids.len().saturating_sub(1) as f32;
+                let spacing_total = st.spacing_h * kids.len().saturating_sub(1) as f32;
                 let mut widths = Vec::new();
                 for &i in &kids {
                     let c = n.children[i].clone();
@@ -411,7 +447,7 @@ impl Renderer<'_> {
                     row_h = row_h.max(hh);
                     n.children[i] = c;
                     placed.push((i, cx, cw));
-                    cx += cw + st.spacing;
+                    cx += cw + st.spacing_h;
                 }
                 let target = fixed_h.or(h_avail).map(|h| (h - chrome_v).max(0.0));
                 if let Some(t) = target {
@@ -432,16 +468,23 @@ impl Renderer<'_> {
                 let fixed_height = self.theme.bool("listview", None, "fixed-height").unwrap_or(true);
                 let n_rows = self.ui.filtered.len().div_ceil(cols);
                 let mut shown = if fixed_height { lines } else { n_rows.min(lines) };
-                let natural = if shown == 0 { 0.0 } else { shown as f32 * row_h + (shown - 1) as f32 * st.spacing };
+                let natural = if shown == 0 { 0.0 } else { shown as f32 * row_h + (shown - 1) as f32 * st.spacing_v };
                 let target = fixed_h.or(h_avail).map(|h| (h - chrome_v).max(0.0));
                 let mut h = natural;
                 if let Some(t) = target {
-                    if t > natural + 0.5 && fixed_height {
-                        // Expanded listview (fullscreen themes): fit more rows.
-                        let fit = ((t + st.spacing) / (row_h + st.spacing)).floor().max(1.0) as usize;
-                        shown = fit.max(shown);
+                    // Rows that fit into the space we were given.
+                    let fit = ((t + st.spacing_v) / (row_h + st.spacing_v)).floor().max(0.0) as usize;
+                    if t > natural + 0.5 {
+                        if fixed_height {
+                            // Expanded listview (fullscreen themes): show more rows.
+                            shown = fit.max(shown);
+                        }
+                        h = t;
+                    } else if t + 0.5 < natural {
+                        // Too little room: show as many rows as fit, like rofi.
+                        shown = fit.max(1).min(shown.max(1));
+                        h = t;
                     }
-                    h = t.max(natural);
                 }
                 let page = shown.max(1) * cols;
                 if self.ui.page_size != page || self.ui.lines != shown.max(1) {
@@ -654,11 +697,11 @@ impl Renderer<'_> {
         if n == 0 {
             return;
         }
-        let bw = ((r.w - st.spacing * (n - 1) as f32) / n as f32).max(0.0);
+        let bw = ((r.w - st.spacing_h * (n - 1) as f32) / n as f32).max(0.0);
         for (i, label) in labels.iter().enumerate() {
             let state = if i == self.ui.current { "selected" } else { "normal" };
             let bst = self.style("button", Some(state));
-            let br = R { x: r.x + i as f32 * (bw + st.spacing), y: r.y, w: bw, h: r.h };
+            let br = R { x: r.x + i as f32 * (bw + st.spacing_h), y: r.y, w: bw, h: r.h };
             self.paint_box(pix, br, &bst, mask);
             let inner = br.inset(&bst.margin).inset(&bst.border).inset(&bst.padding);
             let font = self.font("button", Some(state));
@@ -682,9 +725,9 @@ impl Renderer<'_> {
         } else {
             0.0
         };
-        let sb_gap = if scrollbar { lst.spacing.max(4.0 * self.scale) } else { 0.0 };
+        let sb_gap = if scrollbar { lst.spacing_h.max(4.0 * self.scale) } else { 0.0 };
         let area_w = (r.w - sb_w - sb_gap).max(0.0);
-        let col_w = ((area_w - lst.spacing * (cols - 1) as f32) / cols as f32).max(0.0);
+        let col_w = ((area_w - lst.spacing_h * (cols - 1) as f32) / cols as f32).max(0.0);
         let flow_horizontal = self.theme.string("listview", None, "flow").as_deref() == Some("horizontal");
         let vertical_elem = self.theme.string("element", None, "orientation").as_deref() == Some("vertical");
         let multi = self.ui.mode().multi_select();
@@ -703,8 +746,8 @@ impl Renderer<'_> {
                 continue;
             }
             let er = R {
-                x: r.x + col as f32 * (col_w + lst.spacing),
-                y: r.y + row as f32 * (row_h + lst.spacing),
+                x: r.x + col as f32 * (col_w + lst.spacing_h),
+                y: r.y + row as f32 * (row_h + lst.spacing_v),
                 w: col_w,
                 h: row_h,
             };
@@ -744,14 +787,14 @@ impl Renderer<'_> {
             let has_icon = show_icons && children.iter().any(|c| c == "element-icon");
             let (icon_r, text_r) = if has_icon && icon_size > 0.0 {
                 if vertical_elem {
-                    let text_h = (inner.h - icon_size - est.spacing).max(0.0);
+                    let text_h = (inner.h - icon_size - est.spacing_v).max(0.0);
                     let ir = R { x: inner.x + (inner.w - icon_size) / 2.0, y: inner.y, w: icon_size, h: icon_size };
-                    let tr = R { x: inner.x, y: inner.y + icon_size + est.spacing, w: inner.w, h: text_h };
+                    let tr = R { x: inner.x, y: inner.y + icon_size + est.spacing_v, w: inner.w, h: text_h };
                     if icon_first {
                         (Some(ir), tr)
                     } else {
                         let tr2 = R { y: inner.y, ..tr };
-                        let ir2 = R { y: inner.y + text_h + est.spacing, ..ir };
+                        let ir2 = R { y: inner.y + text_h + est.spacing_v, ..ir };
                         (Some(ir2), tr2)
                     }
                 } else {
@@ -759,16 +802,16 @@ impl Renderer<'_> {
                     if icon_first {
                         let ir = R { x: inner.x, y: iy, w: icon_size, h: icon_size };
                         let tr = R {
-                            x: inner.x + icon_size + est.spacing,
+                            x: inner.x + icon_size + est.spacing_h,
                             y: inner.y,
-                            w: (inner.w - icon_size - est.spacing).max(0.0),
+                            w: (inner.w - icon_size - est.spacing_h).max(0.0),
                             h: inner.h,
                         };
                         (Some(ir), tr)
                     } else {
                         let ir = R { x: inner.x + inner.w - icon_size, y: iy, w: icon_size, h: icon_size };
                         let tr =
-                            R { x: inner.x, y: inner.y, w: (inner.w - icon_size - est.spacing).max(0.0), h: inner.h };
+                            R { x: inner.x, y: inner.y, w: (inner.w - icon_size - est.spacing_h).max(0.0), h: inner.h };
                         (Some(ir), tr)
                     }
                 }
@@ -868,7 +911,14 @@ impl Renderer<'_> {
         if fixed_h.is_some() {
             root.fixed_h = None;
         }
-        let h = self.layout(&mut root, 0.0, 0.0, w, fixed_h);
+        let mut h = self.layout(&mut root, 0.0, 0.0, w, fixed_h);
+        // Never be taller than the output: lay out again with the output height so
+        // expanding widgets (the listview) shrink instead of overflowing.
+        let max_h = self.output.1 * self.scale;
+        if fixed_h.is_none() && max_h > 0.0 && h > max_h + 0.5 {
+            root.fixed_h = None;
+            h = self.layout(&mut root, 0.0, 0.0, w, Some(max_h));
+        }
         (Node2(root), w, h)
     }
 
@@ -950,6 +1000,90 @@ fn merge_highlights(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use crate::modes::{dmenu::Dmenu, NullPlatform};
+    use crate::text::parse_font;
+
+    /// Fullscreen theme with percentage padding, dotted selectors and more
+    /// `lines` than fit on the screen (bug report from 2026-11-30).
+    #[test]
+    fn fullscreen_percentages_selectors_and_shrinking_listview() {
+        let mut theme = Theme::default();
+        theme
+            .parse_into(
+                r#"
+                * { font: "sans-serif 12"; }
+                window { fullscreen: true; }
+                mainbox { padding: 25% 30%; spacing: 2%; children: [ inputbar, listview ]; }
+                inputbar { padding: 12px; children: [ prompt, entry ]; }
+                listview { lines: 12; spacing: 4px; }
+                element { padding: 8px; }
+                element.selected.normal { background-color: #89b4fa; text-color: #11111b; }
+                "#,
+            )
+            .unwrap();
+        assert_eq!(
+            theme.color("element", Some("selected.normal"), "background-color"),
+            Some(Rgba::rgb(0x89, 0xb4, 0xfa))
+        );
+        let cfg = Config::defaults();
+        let input: String = (0..30).map(|i| format!("row {i}\n")).collect();
+        let d = Dmenu::from_input(&input, &cfg);
+        let mut ui = Ui::new(cfg, vec![Box::new(d)], 0);
+        ui.activate_mode(0, &mut NullPlatform);
+        let mut text = Text::new();
+        let mut icons = Icons::new(Some("hicolor".into()), 1, |_| {});
+        let (tree, h) = {
+            let mut r = Renderer {
+                theme: &theme,
+                text: &mut text,
+                icons: &mut icons,
+                ui: &mut ui,
+                scale: 1.0,
+                base_font: parse_font("sans-serif 12"),
+                output: (1280.0, 800.0),
+            };
+            let (tree, _w, h) = r.compute(Some(1280.0), Some(800.0));
+            (tree, h)
+        };
+        assert_eq!(h, 800.0);
+        let mainbox = &tree.0.children[0];
+        let inputbar = &mainbox.children[0];
+        // vertical percentages use the output height, horizontal ones the width
+        assert_eq!(inputbar.rect.y, 200.0);
+        assert_eq!(inputbar.rect.x, 384.0);
+        let listview = &mainbox.children[1];
+        assert!(listview.rect.y + listview.rect.h <= 600.5, "listview overflows: {:?}", listview.rect);
+        assert!(ui.lines >= 1 && ui.lines < 12, "listview did not shrink: {} lines", ui.lines);
+        assert_eq!(ui.page_size, ui.lines);
+    }
+
+    /// A normal (non fullscreen) window taller than the output is clamped.
+    #[test]
+    fn window_is_clamped_to_output_height() {
+        let mut theme = Theme::default();
+        theme.parse_into("listview { lines: 40; } element { padding: 10px; }").unwrap();
+        let cfg = Config::defaults();
+        let input: String = (0..60).map(|i| format!("row {i}\n")).collect();
+        let mut ui = Ui::new(cfg.clone(), vec![Box::new(Dmenu::from_input(&input, &cfg))], 0);
+        ui.activate_mode(0, &mut NullPlatform);
+        let mut text = Text::new();
+        let mut icons = Icons::new(Some("hicolor".into()), 1, |_| {});
+        let h = {
+            let mut r = Renderer {
+                theme: &theme,
+                text: &mut text,
+                icons: &mut icons,
+                ui: &mut ui,
+                scale: 1.0,
+                base_font: parse_font("sans-serif 12"),
+                output: (1280.0, 600.0),
+            };
+            r.compute(None, None).2
+        };
+        assert!(h <= 600.5, "window height {h} exceeds the output");
+        assert!(ui.lines < 40);
+    }
 
     #[test]
     fn highlight_merge() {

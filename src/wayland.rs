@@ -553,15 +553,23 @@ pub fn run(setup: Setup) -> Result<i32> {
         .or_else(|| app.theme.string("window", None, "location"))
         .unwrap_or_else(|| "center".into());
     app.loc = parse_location(&loc_str);
-    let off = |cfg_key: &str, prop: &str, app: &App| -> i32 {
+    // Offsets: -xoffset/-yoffset (pixels) win over the theme's x-offset/y-offset,
+    // whose percentages are relative to the output width/height respectively.
+    let em = app.base_font.size_px();
+    let off = |cfg_key: &str, prop: &str, base: f32, app: &App| -> i32 {
         app.ui
             .cfg
             .int(cfg_key)
             .map(|v| v as i32)
-            .or_else(|| app.theme.dist("window", None, prop).map(|d| d.value as i32))
+            .or_else(|| {
+                app.theme
+                    .dist("window", None, prop)
+                    .map(|d| d.resolve(crate::theme::DistCtx { em, percent_base: base }).round() as i32)
+            })
             .unwrap_or(0)
     };
-    app.offset = (off("xoffset", "x-offset", &app), off("yoffset", "y-offset", &app));
+    app.offset =
+        (off("xoffset", "x-offset", app.output_size.0, &app), off("yoffset", "y-offset", app.output_size.1, &app));
     app.fullscreen = app.theme.bool("window", None, "fullscreen").unwrap_or(false);
 
     // Initialise the first mode (needs the window list).

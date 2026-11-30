@@ -350,9 +350,6 @@ impl<T: Copy> Sides<T> {
     pub fn all(v: T) -> Self {
         Sides { top: v, right: v, bottom: v, left: v }
     }
-    pub fn map<U>(self, f: impl Fn(T) -> U) -> Sides<U> {
-        Sides { top: f(self.top), right: f(self.right), bottom: f(self.bottom), left: f(self.left) }
-    }
 }
 
 impl Sides<f32> {
