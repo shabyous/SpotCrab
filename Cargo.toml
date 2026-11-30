@@ -1,0 +1,34 @@
+[package]
+name = "spotcrab"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "A rofi rewrite in Rust for Wayland: window switcher, application launcher and dmenu replacement"
+license = "MIT"
+repository = "https://github.com/mustafabayramguven/SpotCrab"
+readme = "README.md"
+keywords = ["rofi", "launcher", "wayland", "dmenu", "layer-shell"]
+categories = ["command-line-utilities", "gui"]
+
+[dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+calloop = "0.14"
+cosmic-text = "0.19"
+resvg = { version = "0.50", default-features = false }
+png = "0.18"
+nucleo-matcher = "0.3"
+fontconfig = "0.11"
+regex = "1"
+libc = "0.2"
+anyhow = "1"
+xkbcommon = { version = "0.8", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+panic = "abort"

@@ -1,0 +1,152 @@
+/*
+ * crab.rasi - SpotCrab's default theme (dark).
+ * Copy to ~/.config/spotcrab/themes/ and tweak, or start from
+ * `spotcrab -dump-theme`.
+ */
+
+* {
+    crab-bg:        #16181dee;
+    crab-bg-alt:    #22252ccc;
+    crab-fg:        #e8e4df;
+    crab-fg-dim:    #8a8f9a;
+    crab-accent:    #ff7a59;
+    crab-on-accent: #16181d;
+    crab-urgent:    #ff5c6c;
+    crab-active:    #7ed6a0;
+
+    font:             "sans-serif 12";
+    background-color: transparent;
+    text-color:       @crab-fg;
+}
+
+window {
+    location:         center;
+    width:            640px;
+    padding:          14px;
+    border:           1px;
+    border-color:     #ff7a5966;
+    border-radius:    16px;
+    background-color: @crab-bg;
+}
+
+mainbox {
+    spacing:  10px;
+    children: [ inputbar, message, listview, mode-switcher ];
+}
+
+inputbar {
+    padding:          10px 14px;
+    spacing:          8px;
+    border-radius:    10px;
+    background-color: @crab-bg-alt;
+    children:         [ prompt, textbox-prompt-colon, entry, num-filtered-rows, textbox-num-sep, num-rows ];
+}
+
+prompt {
+    text-color: @crab-accent;
+}
+
+textbox-prompt-colon {
+    str:        "›";
+    expand:     false;
+    text-color: @crab-fg-dim;
+}
+
+entry {
+    placeholder:       "Search…";
+    placeholder-color: @crab-fg-dim;
+    cursor-color:      @crab-accent;
+}
+
+num-filtered-rows, textbox-num-sep, num-rows {
+    text-color: @crab-fg-dim;
+}
+
+textbox-num-sep {
+    str: "/";
+}
+
+message {
+    padding:          8px 12px;
+    border-radius:    10px;
+    background-color: @crab-bg-alt;
+}
+
+listview {
+    lines:        8;
+    columns:      1;
+    spacing:      3px;
+    fixed-height: true;
+    cycle:        true;
+    scrollbar:    true;
+}
+
+scrollbar {
+    handle-width: 3px;
+    handle-color: #ff7a5999;
+}
+
+element {
+    padding:       8px 10px;
+    spacing:       10px;
+    border-radius: 9px;
+}
+
+element normal.normal, element alternate.normal {
+    text-color: @crab-fg;
+}
+
+element normal.urgent, element alternate.urgent {
+    text-color: @crab-urgent;
+}
+
+element normal.active, element alternate.active {
+    text-color: @crab-active;
+}
+
+element selected.normal {
+    background-color: @crab-accent;
+    text-color:       @crab-on-accent;
+}
+
+element selected.urgent {
+    background-color: @crab-urgent;
+    text-color:       @crab-on-accent;
+}
+
+element selected.active {
+    background-color: @crab-active;
+    text-color:       @crab-on-accent;
+}
+
+element-icon {
+    size: 1.5em;
+}
+
+element-text {
+    text-color:     inherit;
+    highlight:      bold;
+    vertical-align: 0.5;
+}
+
+mode-switcher {
+    spacing: 6px;
+}
+
+button {
+    padding:          6px;
+    border-radius:    9px;
+    background-color: @crab-bg-alt;
+    text-color:       @crab-fg-dim;
+}
+
+button selected {
+    background-color: @crab-accent;
+    text-color:       @crab-on-accent;
+}
+
+error-message {
+    padding:          14px;
+    border-radius:    16px;
+    background-color: @crab-bg;
+}

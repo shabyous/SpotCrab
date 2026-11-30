@@ -1,0 +1,56 @@
+# Maintainer: Mustafa Bayram Güven <https://github.com/mustafabayramguven>
+pkgname=spotcrab-git
+_pkgname=spotcrab
+pkgver=0.1.0.r1.g0000000
+pkgrel=1
+pkgdesc="A rofi rewrite in Rust for Wayland: application launcher, window switcher and dmenu replacement"
+arch=('x86_64' 'aarch64')
+url="https://github.com/mustafabayramguven/SpotCrab"
+license=('MIT')
+depends=('fontconfig' 'libxkbcommon' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'git')
+optdepends=(
+  'wl-clipboard: paste into the input with Ctrl+V / Shift+Insert'
+  'xdg-utils: open files (filebrowser) and URLs (Link desktop entries)'
+  'hicolor-icon-theme: fallback icon theme'
+)
+provides=('spotcrab')
+conflicts=('spotcrab')
+options=('!lto' '!debug')
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  local ver
+  ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+  printf "%s.r%s.g%s" "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$_pkgname"
+  install -Dm755 target/release/spotcrab "$pkgdir/usr/bin/spotcrab"
+  install -Dm644 themes/*.rasi -t "$pkgdir/usr/share/spotcrab/themes/"
+  install -Dm644 packaging/config.rasi "$pkgdir/usr/share/doc/$_pkgname/config.rasi.example"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$_pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,58 @@
+name: Arch Linux package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  makepkg:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git rust fontconfig libxkbcommon ttf-dejavu
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build with makepkg (from this checkout)
+        run: |
+          git config --system --add safe.directory "*"
+          useradd -m builder
+          mkdir -p /tmp/pkg
+          cp packaging/arch/PKGBUILD /tmp/pkg/PKGBUILD
+          # build the checked out commit instead of cloning from GitHub
+          sed -i "s|^source=.*|source=(\"\$_pkgname::git+file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA\")|" /tmp/pkg/PKGBUILD
+          chown -R builder /tmp/pkg
+          chmod -R a+rX "$GITHUB_WORKSPACE"
+          su builder -c "cd /tmp/pkg && makepkg --noconfirm"
+          ls -l /tmp/pkg/*.pkg.tar.zst
+
+      - name: Smoke test the package
+        run: |
+          pacman -U --noconfirm /tmp/pkg/spotcrab-git-*.pkg.tar.zst
+          spotcrab -version
+          printf 'apple\nbanana\navocado\n' | spotcrab -dmenu -dump -filter av
+          spotcrab -no-config -dump-theme | head -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotcrab-arch-package
+          path: /tmp/pkg/*.pkg.tar.zst
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pacman -S --noconfirm --needed github-cli
+          gh release create "$GITHUB_REF_NAME" /tmp/pkg/*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes || \
+          gh release upload "$GITHUB_REF_NAME" /tmp/pkg/*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
