@@ -1,11 +1,11 @@
-# Maintainer: Mustafa Bayram Güven <https://github.com/mustafabayramguven>
+# Maintainer: Mustafa Bayram Güven <https://github.com/shabyous>
 pkgname=spotcrab-git
 _pkgname=spotcrab
 pkgver=0.1.0.r1.g0000000
 pkgrel=1
 pkgdesc="A rofi rewrite in Rust for Wayland: application launcher, window switcher and dmenu replacement"
 arch=('x86_64' 'aarch64')
-url="https://github.com/mustafabayramguven/SpotCrab"
+url="https://github.com/shabyous/SpotCrab"
 license=('MIT')
 depends=('fontconfig' 'libxkbcommon' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'git')

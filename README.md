@@ -42,7 +42,7 @@ An unmodified rofi grid theme (adi1090x style launchpad) at 1.5× fractional sca
 
 ```sh
 # from the repository
-git clone https://github.com/mustafabayramguven/SpotCrab
+git clone https://github.com/shabyous/SpotCrab
 cd SpotCrab/packaging/arch
 makepkg -si
 ```
